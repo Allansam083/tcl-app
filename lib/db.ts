@@ -137,20 +137,99 @@ export interface StudySessionFilters {
   dateTo?: string;
 }
 
+export type GoalType = 'weekly' | 'monthly';
+
+export type GoalKind =
+  | 'cat_study_hours'
+  | 'placement_study_hours'
+  | 'workout_count'
+  | 'target_body_weight'
+  | 'weight_gain_target'
+  | 'chapters_completed'
+  | 'custom';
+
+export type GoalStatus = 'not_started' | 'in_progress' | 'completed' | 'missed';
+
 export interface Goal {
   id?: number;
-  type: 'weekly' | 'monthly';
-  category: string; // 'workout', 'cat', 'placement', 'weight', etc.
+  name: string;
+  type: GoalType;
+  kind: GoalKind;
+  /** @deprecated Legacy field — use `kind` instead */
+  category?: string;
   target: number;
-  unit: string; // 'hours', 'count', 'kg', etc.
+  unit: string;
+  startDate: string;
+  endDate: string;
+  baselineValue?: number;
+  manualProgress?: number;
   createdAt: number;
   updatedAt: number;
 }
+
+export interface GoalWithProgress extends Goal {
+  progress: number;
+  progressPercent: number;
+  status: GoalStatus;
+  daysRemaining: number;
+  remainingTarget: number;
+}
+
+export interface ConsistencyMetrics {
+  currentStreak: number;
+  longestStreak: number;
+  weeklyConsistencyPercent: number;
+  monthlyConsistencyPercent: number;
+  activeDaysCount: number;
+  weeklyActiveDays: number;
+  monthlyActiveDays: number;
+}
+
+export type ConsistencyArea = 'workout' | 'cat' | 'placement';
+
+export const WEEKLY_GOAL_KINDS: GoalKind[] = [
+  'cat_study_hours',
+  'placement_study_hours',
+  'workout_count',
+  'target_body_weight',
+  'chapters_completed',
+  'custom',
+];
+
+export const MONTHLY_GOAL_KINDS: GoalKind[] = [
+  'cat_study_hours',
+  'placement_study_hours',
+  'workout_count',
+  'weight_gain_target',
+  'chapters_completed',
+  'custom',
+];
+
+export const GOAL_KIND_LABELS: Record<GoalKind, string> = {
+  cat_study_hours: 'CAT Study Hours',
+  placement_study_hours: 'Placement Study Hours',
+  workout_count: 'Workout Count',
+  target_body_weight: 'Target Body Weight',
+  weight_gain_target: 'Weight Gain Target',
+  chapters_completed: 'Chapters Completed',
+  custom: 'Custom Goal',
+};
+
+export const GOAL_KIND_UNITS: Record<GoalKind, string> = {
+  cat_study_hours: 'hours',
+  placement_study_hours: 'hours',
+  workout_count: 'workouts',
+  target_body_weight: 'kg',
+  weight_gain_target: 'kg',
+  chapters_completed: 'chapters',
+  custom: '',
+};
 
 export interface AppSettings {
   id?: number;
   darkMode: boolean;
   theme: 'light' | 'dark';
+  restDaysCountForWorkoutConsistency: boolean;
   lastBackupDate?: string;
   createdAt: number;
   updatedAt: number;
@@ -191,6 +270,39 @@ export class TCLDatabase extends Dexie {
       goals: '++id, type, category',
       settings: '++id',
     });
+    this.version(3)
+      .stores({
+        workoutTemplates: '++id, name',
+        dailyWorkoutPlans: '++id, date',
+        workoutSessions: '++id, date',
+        bodyWeightEntries: '++id, date',
+        studySessions: '++id, date, category, subject, chapter, resourceType, createdAt',
+        studyCategories: '++id, name',
+        studyResourceTypes: '++id, name',
+        goals: '++id, type, kind, startDate, endDate',
+        settings: '++id',
+      })
+      .upgrade(async (tx) => {
+        const goals = await tx.table('goals').toArray();
+        const today = new Date().toISOString().split('T')[0];
+        for (const goal of goals) {
+          if (!goal.kind) {
+            const legacyCategory = goal.category || 'custom';
+            const kindMap: Record<string, GoalKind> = {
+              cat: 'cat_study_hours',
+              placement: 'placement_study_hours',
+              workout: 'workout_count',
+              weight: 'target_body_weight',
+            };
+            await tx.table('goals').update(goal.id, {
+              name: goal.name || legacyCategory,
+              kind: kindMap[legacyCategory] || 'custom',
+              startDate: goal.startDate || today,
+              endDate: goal.endDate || today,
+            });
+          }
+        }
+      });
   }
 }
 
@@ -204,9 +316,18 @@ export async function initializeDatabase() {
     await db.settings.add({
       darkMode: false,
       theme: 'light',
+      restDaysCountForWorkoutConsistency: false,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     });
+  } else {
+    const settings = await db.settings.toCollection().first();
+    if (settings?.id && settings.restDaysCountForWorkoutConsistency === undefined) {
+      await db.settings.update(settings.id, {
+        restDaysCountForWorkoutConsistency: false,
+        updatedAt: Date.now(),
+      });
+    }
   }
 
   // Initialize default workout templates
