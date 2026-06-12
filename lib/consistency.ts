@@ -114,15 +114,92 @@ function countActiveInRange(activeDates: Set<string>, start: Date, end: Date): n
   return days.filter((d) => activeDates.has(formatDateStr(d))).length;
 }
 
+export interface WorkoutDayClassification {
+  date: string;
+  type: 'completion' | 'rest' | 'missed' | 'unscheduled';
+}
+
+export async function getWorkoutDayClassifications(
+  startDateStr: string,
+  endDateStr: string
+): Promise<{
+  completionCount: number;
+  restCount: number;
+  missedCount: number;
+  unscheduledCount: number;
+  details: WorkoutDayClassification[];
+}> {
+  const start = parseDate(startDateStr);
+  const end = parseDate(endDateStr);
+  const days = eachDayOfInterval({ start, end });
+
+  const sessions = await db.workoutSessions.toArray();
+  const plans = await db.dailyWorkoutPlans.toArray();
+
+  const sessionsByDate = new Map<string, any>();
+  for (const s of sessions) {
+    sessionsByDate.set(s.date, s);
+  }
+
+  const plansByDate = new Map<string, any>();
+  for (const p of plans) {
+    plansByDate.set(p.date, p);
+  }
+
+  let completionCount = 0;
+  let restCount = 0;
+  let missedCount = 0;
+  let unscheduledCount = 0;
+  const details: WorkoutDayClassification[] = [];
+
+  for (const day of days) {
+    const dateStr = formatDateStr(day);
+    const session = sessionsByDate.get(dateStr);
+    const plan = plansByDate.get(dateStr);
+
+    const isCompletion = session && session.exercises.some((ex: any) => ex.completed);
+
+    if (isCompletion) {
+      completionCount++;
+      details.push({ date: dateStr, type: 'completion' });
+    } else if (plan) {
+      if (plan.planType === 'rest') {
+        restCount++;
+        details.push({ date: dateStr, type: 'rest' });
+      } else if (plan.planType === 'template' || plan.planType === 'custom') {
+        missedCount++;
+        details.push({ date: dateStr, type: 'missed' });
+      } else {
+        unscheduledCount++;
+        details.push({ date: dateStr, type: 'unscheduled' });
+      }
+    } else {
+      unscheduledCount++;
+      details.push({ date: dateStr, type: 'unscheduled' });
+    }
+  }
+
+  return {
+    completionCount,
+    restCount,
+    missedCount,
+    unscheduledCount,
+    details,
+  };
+}
+
 export async function calculateConsistencyMetrics(
   area: ConsistencyArea,
   restDaysCountForWorkout: boolean = false,
   today: string = getTodayDate()
 ): Promise<ConsistencyMetrics> {
-  const activeDates = await getActiveDatesForArea(
+  const rawActiveDates = await getActiveDatesForArea(
     area,
     area === 'workout' ? restDaysCountForWorkout : false
   );
+  
+  // Filter active dates to only include those <= today for historical accuracy
+  const activeDates = new Set([...rawActiveDates].filter((d) => d <= today));
 
   const ref = parseDate(today);
   const weekStart = startOfWeek(ref);

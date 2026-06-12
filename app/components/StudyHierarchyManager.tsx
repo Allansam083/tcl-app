@@ -427,13 +427,30 @@ export function StudyHierarchyManager() {
                             </button>
                           </div>
                         ) : (
-                          <button
-                            onClick={() => setAddingChapterTo(subject.id)}
-                            className="flex items-center gap-1 text-xs text-purple-600 dark:text-purple-400 mt-1"
-                          >
-                            <Plus className="w-3 h-3" />
-                            Add chapter
-                          </button>
+                          <div className="flex items-center gap-3 mt-1">
+                            <button
+                              onClick={() => setAddingChapterTo(subject.id)}
+                              className="flex items-center gap-1 text-xs text-purple-600 dark:text-purple-400 font-semibold"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              Add chapter
+                            </button>
+                            <span className="text-gray-300 dark:text-gray-650 text-xs">|</span>
+                            <button
+                              onClick={() =>
+                                category.id &&
+                                setImportTarget({
+                                  categoryId: category.id,
+                                  subjectId: subject.id,
+                                  subjectName: subject.name,
+                                })
+                              }
+                              className="flex items-center gap-1 text-xs text-purple-600 dark:text-purple-400 font-semibold"
+                            >
+                              <Upload className="w-3 h-3 text-purple-500" />
+                              Import chapters
+                            </button>
+                          </div>
                         )}
                       </div>
                     )}
